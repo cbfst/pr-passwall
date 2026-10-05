@@ -137,13 +137,13 @@ passwall purge
 
 ## 📬 Связь с командой
 
-- E-mail: shop@cyberfantomo.org
-- Telegram: [@shop_cyberfantomo](https://t.me/shop_cyberfantomo)
-- Jabber: shop_cyberfantomo@jabb.im (OMEMO)
-- Matrix: shop_cyberfantomo@matrix.org
-- Simplex: https://smp18.simplex.im/a#wXfNXcP319FOFs0iz1ulw52oQ3uVxXPEiO2PrUY-YM0
-- Session: 051d4ee58c4131ca66f81e51b7e3d763e1cbca916506d53fd9470599b92d561777
-- TOX: 76AFEEA3D27E7313E9E8F1B20EB07331B7988A5A6FFFDAC55573E5B938A2C91635C99EE33E16
+* **E-mail:** shop@cyberfantomo.org
+* **Telegram:** [@shop_cyberfantomo](https://t.me/shop_cyberfantomo)
+* **Jabber:** shop_cyberfantomo@jabb.im (OMEMO)
+* **Matrix:** shop_cyberfantomo@matrix.org
+* **Simplex:** https://smp18.simplex.im/a#wXfNXcP319FOFs0iz1ulw52oQ3uVxXPEiO2PrUY-YM0
+* **Session:** 051d4ee58c4131ca66f81e51b7e3d763e1cbca916506d53fd9470599b92d561777
+* **TOX:** 76AFEEA3D27E7313E9E8F1B20EB07331B7988A5A6FFFDAC55573E5B938A2C91635C99EE33E16
 
 ## ☕ Поддержать проект
 
