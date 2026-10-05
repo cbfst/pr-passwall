@@ -153,7 +153,7 @@ Si el trabajo y las soluciones técnicas de CyberFantomo le han resultado útile
 
 ## 🔄 Repositorios relacionados
 
-- [IronUpdate](https://codeberg.org/cbfst/pr-tools/raw/branch/main/ironupdate.sh) — solución one-click unstoppable para recuperar opkg y los repositorios en routers GL.iNet (OpenWrt). Repara automáticamente los feeds de paquetes rotos o bloqueados, descubre espejos funcionales y permite instalar paquetes sin problemas incluso cuando el gestor de fábrica falla.
+- [IronUpdate](https://codeberg.org/cbfst/pr-ironupdate) — solución one-click unstoppable para recuperar opkg y los repositorios en routers GL.iNet (OpenWrt). Repara automáticamente los feeds de paquetes rotos o bloqueados, descubre espejos funcionales y permite instalar paquetes sin problemas incluso cuando el gestor de fábrica falla.
 - [AutoExtroot](https://codeberg.org/cbfst/pr-tools/#autoextroot) — instalador one-click unstoppable de extroot para routers OpenWrt. Amplía el almacenamiento del sistema disponible en el router mediante una memoria USB o microSD.
 - [OpenWrt PassWall](https://github.com/Openwrt-Passwall/openwrt-passwall/releases) — versiones oficiales del paquete PassWall original. El proyecto proporciona la interfaz y la lógica de enrutamiento para una gestión flexible de las reglas de proxy.
 - [OpenWrt Xray](https://github.com/yichya/openwrt-xray/releases) — versiones oficiales de los paquetes precompilados de Xray-core para OpenWrt. Proporcionan al router soporte básico de protocolos de tunelización modernos.
