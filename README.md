@@ -45,12 +45,12 @@ A ready-made automation package is available for Windows:
 
 **Android [(Termux)](https://play.google.com/store/apps/details?id=com.termux) / Linux (Terminal) / macOS (Terminal):**
 ```sh
-curl -fsSL https://codeberg.org/cbfst-testing/pr-passwall/raw/branch/main/autosetup.sh | tr -d '\r' > autosetup.sh && [ -s autosetup.sh ] && sh autosetup.sh
+curl -fsSL https://raw.githubusercontent.com/cbfst/pr-passwall/main/autosetup.sh | tr -d '\r' > autosetup.sh && [ -s autosetup.sh ] && sh autosetup.sh
 ```
 
 **iOS [(iSH App)](https://apps.apple.com/us/app/ish-shell/id1436902243):**
 ```sh
-wget -qO- https://codeberg.org/cbfst-testing/pr-passwall/raw/branch/main/autosetup.sh | tr -d '\r' > autosetup.sh && [ -s autosetup.sh ] && sh autosetup.sh
+wget -qO- https://raw.githubusercontent.com/cbfst/pr-passwall/main/autosetup.sh | tr -d '\r' > autosetup.sh && [ -s autosetup.sh ] && sh autosetup.sh
 ```
 
 ---
@@ -60,7 +60,7 @@ wget -qO- https://codeberg.org/cbfst-testing/pr-passwall/raw/branch/main/autoset
 Use this option only if you have already connected to the router console over SSH by yourself.
 
 ```sh
-wget -O autopasswall.sh https://codeberg.org/cbfst-testing/pr-passwall/raw/branch/main/autopasswall.sh && tr -d '\r' < autopasswall.sh > /tmp/.ap && mv -f /tmp/.ap autopasswall.sh && chmod +x autopasswall.sh && ash autopasswall.sh
+wget -O autopasswall.sh https://raw.githubusercontent.com/cbfst/pr-passwall/main/autopasswall.sh && tr -d '\r' < autopasswall.sh > /tmp/.ap && mv -f /tmp/.ap autopasswall.sh && chmod +x autopasswall.sh && ash autopasswall.sh
 ```
 
 #### Choosing a Language for Direct Installation
