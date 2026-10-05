@@ -153,7 +153,7 @@ If CyberFantomo's work and technical solutions have been useful to you, saved yo
 
 ## 🔄 Related Repositories
 
-- [IronUpdate](https://codeberg.org/cbfst/pr-tools/ironupdate) — an unstoppable one-click solution for recovering opkg and repositories on GL.iNet (OpenWrt) routers. It automatically repairs broken or blocked package feeds, discovers working mirrors, and enables seamless package installation even when the stock manager fails.
+- [IronUpdate](https://codeberg.org/cbfst/pr-ironupdate) — an unstoppable one-click solution for recovering opkg and repositories on GL.iNet (OpenWrt) routers. It automatically repairs broken or blocked package feeds, discovers working mirrors, and enables seamless package installation even when the stock manager fails.
 - [AutoExtroot](https://codeberg.org/cbfst/pr-tools/#autoextroot) — an unstoppable one-click extroot installer for OpenWrt routers. It expands the router's available system storage using a USB drive or microSD.
 - [OpenWrt PassWall](https://github.com/Openwrt-Passwall/openwrt-passwall/releases) — official releases of the original PassWall package. The project provides the interface and routing logic for flexible management of proxying rules.
 - [OpenWrt Xray](https://github.com/yichya/openwrt-xray/releases) — official releases of precompiled Xray-core packages for OpenWrt. They provide the router with basic support for modern tunneling protocols.
