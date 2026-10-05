@@ -153,7 +153,7 @@ passwall purge
 
 ## 🔄 Связанные репозитории
 
-- [IronUpdate](https://codeberg.org/cbfst/pr-tools/ironupdate) — отказоустойчивое one-click решение для восстановления работы opkg и репозиториев на роутерах GL.iNet (OpenWrt). Автоматически исправляет недоступные фиды, находит рабочие зеркала и возвращает возможность ставить пакеты.
+- [IronUpdate](https://codeberg.org/cbfst/pr-ironupdate) — отказоустойчивое one-click решение для восстановления работы opkg и репозиториев на роутерах GL.iNet (OpenWrt). Автоматически исправляет недоступные фиды, находит рабочие зеркала и возвращает возможность ставить пакеты.
 - [AutoExtroot](https://codeberg.org/cbfst/pr-tools/#autoextroot) — отказоустойчивый one-click установщик extroot для роутеров OpenWrt. Увеличивает доступную системную память роутера за счёт USB-накопителя или microSD.
 - [OpenWrt PassWall](https://github.com/Openwrt-Passwall/openwrt-passwall/releases) — официальные релизы оригинального пакета PassWall. Проект предоставляет интерфейс и логику маршрутизации для гибкого управления правилами проксирования.
 - [OpenWrt Xray](https://github.com/yichya/openwrt-xray/releases) — официальные релизы скомпилированных пакетов Xray-core под OpenWrt. Обеспечивают роутер базовой поддержкой современных протоколов туннелирования.
