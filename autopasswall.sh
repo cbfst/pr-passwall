@@ -8,7 +8,7 @@ VERSION_DATE="05-OCT-2026"
 BASE_URL="https://raw.githubusercontent.com/cbfst/pr-passwall/main/package"
 API_URL="https://codeberg.org/api/v1/repos/cbfst/pr-passwall/contents/package"
 SCRIPT_URL="https://raw.githubusercontent.com/cbfst/pr-passwall/main/autopasswall.sh"
-IRON_URL="https://codeberg.org/cbfst/pr-tools/raw/branch/main/ironupdate.sh"
+IRON_URL="https://codeberg.org/cbfst/pr-ironupdate/raw/branch/main/ironupdate.sh"
 CONF_LANG="/etc/passwall_mgr.lang"
 
 RED_BG='\033[41;37;1m'
