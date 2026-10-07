@@ -64,19 +64,10 @@ wget -O autopasswall.sh https://raw.githubusercontent.com/cbfst/pr-passwall/main
 ```
 
 #### Выбор языка при прямой установке
-Для тихой установки без интерактивных запросов используйте флаг `--lang`:
+Для тихой установки без интерактивных запросов используйте флаг `--lang` (`en, ru, es, de`):
 
 ```sh
-/tmp/autopasswall.sh --lang=ru # Русский
-```
-```sh
-/tmp/autopasswall.sh --lang=en # English
-```
-```sh
-/tmp/autopasswall.sh --lang=es # Español
-```
-```sh
-/tmp/autopasswall.sh --lang=de # Deutsch
+wget -O autopasswall.sh https://raw.githubusercontent.com/cbfst/pr-passwall/main/autopasswall.sh && tr -d '\r' < autopasswall.sh > /tmp/.ap && mv -f /tmp/.ap autopasswall.sh && chmod +x autopasswall.sh && ash autopasswall.sh --lang=ru
 ```
 
 ## 🛠️ Управление через CLI (`passwall`)
