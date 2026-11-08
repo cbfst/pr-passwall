@@ -3,7 +3,7 @@
 set -e
 
 # === Версия утилиты ===
-VERSION="2.0.2"
+VERSION="2.1.0"
 VERSION_DATE="08-NOV-2026"
 BASE_URL="https://raw.githubusercontent.com/cbfst/pr-passwall/main/package"
 API_URL="https://codeberg.org/api/v1/repos/cbfst/pr-passwall/contents/package"
@@ -603,37 +603,72 @@ EOS
     # health watchdog: full passwall restart (rebuilds iptables), not a bare respawn
     cat > /usr/bin/psw-watchdog.sh <<'EOS' || true
 #!/bin/sh
+# PassWall watchdog (autopasswall >= 2.1.0)
+# Restarts passwall only when the proxy core is gone or the tunnel has really
+# been down for several minutes. A slow mobile link drops single probes all the
+# time; restarting on two misses turned that into a restart storm.
 LOG=/root/passwall-watchdog.log
 UP=$(awk '{print int($1)}' /proc/uptime 2>/dev/null || echo 9999)
 [ "$UP" -lt 180 ] && exit 0
 [ "$(uci -q get passwall.@global[0].enabled 2>/dev/null)" = "1" ] || exit 0
 [ -n "$(uci -q get passwall.@global[0].node 2>/dev/null)" ] || exit 0
+
+# no uplink -> do NOT restart passwall, just keep the gate closed
+if ! ip route show default 2>/dev/null | grep -q .; then
+	echo "$(date '+%F %T') no uplink (no default route) -> not restarting passwall" >> "$LOG"
+	[ -x /usr/share/passwall-gate.sh ] && /usr/share/passwall-gate.sh close >/dev/null 2>&1
+	exit 0
+fi
+
+TIMEOUT=${PSW_WD_TIMEOUT:-12}
+LIMIT=${PSW_WD_STRIKES:-4}
+COOLDOWN_PROBE=${PSW_WD_COOLDOWN:-900}
+COOLDOWN_CORE=${PSW_WD_CORE_COOLDOWN:-90}
+PROBE1=${PSW_WD_URL:-https://www.google.com/generate_204}
+PROBE2=${PSW_WD_URL2:-https://www.gstatic.com/generate_204}
 STRIKES=/tmp/psw_watchdog.strikes
 STAMP=/var/run/passwall.last_restart
 NOW=$(date +%s); LAST=$(cat "$STAMP" 2>/dev/null || echo 0)
-forced=0
+forced=0; cooldown=$COOLDOWN_CORE
+
+probe_ok() {
+	for u in "$PROBE1" "$PROBE2"; do
+		[ -n "$u" ] || continue
+		curl -s -o /dev/null --connect-timeout "$TIMEOUT" -m "$TIMEOUT" \
+			-x socks5h://127.0.0.1:1070 "$u?cb=$NOW" >/dev/null 2>&1 && return 0
+	done
+	return 1
+}
+
 core=0
 pgrep -f "/tmp/etc/passwall/bin/xray" >/dev/null 2>&1 && core=1
 pgrep -f "/tmp/etc/passwall/bin/sing-box" >/dev/null 2>&1 && core=1
 if [ "$core" = 0 ]; then
-  forced=1; msg="proxy core not running"
-elif ! curl -s -o /dev/null -m 6 -x socks5h://127.0.0.1:1070 \
-      "https://www.google.com/generate_204?cb=$NOW" >/dev/null 2>&1; then
-  s=$(cat "$STRIKES" 2>/dev/null || echo 0); s=$((s+1)); echo "$s" > "$STRIKES"
-  msg="probe FAIL (strike $s)"; [ "$s" -ge 2 ] && forced=1
+	forced=1; msg="proxy core not running"
+elif ! probe_ok; then
+	s=$(cat "$STRIKES" 2>/dev/null || echo 0); s=$((s+1)); echo "$s" > "$STRIKES"
+	msg="probe FAIL (strike $s/$LIMIT)"
+	if [ "$s" -ge "$LIMIT" ]; then forced=1; cooldown=$COOLDOWN_PROBE; fi
 else
-  echo 0 > "$STRIKES"; msg="probe ok"
+	echo 0 > "$STRIKES"; msg="probe ok"
 fi
+
 if [ "$forced" = 1 ]; then
-  [ $((NOW - LAST)) -lt 90 ] && { echo "$(date '+%F %T') $msg -> skip" >>"$LOG"; exit 0; }
-  echo "$NOW" > "$STAMP"
-  echo "$(date '+%F %T') $msg -> RESTART" >>"$LOG"
-  /etc/init.d/passwall restart >/dev/null 2>&1
-  echo 0 > "$STRIKES"
+	if [ $((NOW - LAST)) -lt "$cooldown" ]; then
+		echo "$(date '+%F %T') $msg -> skip (cooldown)" >> "$LOG"
+		exit 0
+	fi
+	echo "$NOW" > "$STAMP"
+	echo "$(date '+%F %T') $msg -> RESTART" >> "$LOG"
+	[ -x /usr/share/passwall-gate.sh ] && /usr/share/passwall-gate.sh close >/dev/null 2>&1
+	/etc/init.d/passwall restart >/dev/null 2>&1
+	echo 0 > "$STRIKES"
 else
-  echo "$(date '+%F %T') $msg" >>"$LOG"
+	echo "$(date '+%F %T') $msg" >> "$LOG"
 fi
+
 tail -n 300 "$LOG" > "$LOG.tmp" 2>/dev/null && mv "$LOG.tmp" "$LOG"
+exit 0
 EOS
     chmod +x /usr/bin/psw-watchdog.sh 2>/dev/null || true
 
@@ -678,15 +713,670 @@ patch_hotplug_debounce() {
     sed -i 's#/etc/init.d/${CONFIG} restart >/dev/null 2>&1 &#/usr/bin/pw-restart.sh >/dev/null 2>\&1 \&#' "$F" || true
 }
 
+
+# ==============================================================================
+# FAIL-CLOSED GATE  (kill switch that works from the first packet after boot)
+# ==============================================================================
+
+install_gate() {
+    cat > /usr/share/passwall-gate.sh <<'PSWGATE_EOF' || true
+#!/bin/sh
+# PassWall fail-closed gate (autopasswall >= 2.1.0)
+# Default state is CLOSED: only the traffic needed to build the tunnel passes.
+# Node IPs are resolved BEFORE the nftables table is rebuilt and baked into the
+# set definitions, so there is no window where the tunnel endpoint is blocked.
+# Last known good node IPs are cached on flash and reused at boot when DNS is
+# not ready yet.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+TBL=${PSWGATE_TABLE:-pswgate}
+STATE=${PSWGATE_STATE:-/var/run/pswgate.state}
+STRIKES=${PSWGATE_STRIKES:-/var/run/pswgate.strikes}
+FAILS=${PSWGATE_FAILS:-/var/run/pswgate.fails}
+BYPASS=${PSWGATE_BYPASS:-/var/run/pswgate.bypass}
+RESOLVE_STAMP=${PSWGATE_RESOLVE:-/var/run/pswgate.resolve}
+MODE=${PSWGATE_MODE:-/var/run/pswgate.mode}
+LOCK=${PSWGATE_LOCK:-/var/run/pswgate.lock}
+NODECACHE=${PSWGATE_CACHE:-/etc/passwall-gate.nodes}
+LOG=${PSWGATE_LOG:-/root/passwall-gate.log}
+NFT=${PSWGATE_NFT:-/usr/sbin/nft}
+CURL=${PSWGATE_CURL:-/usr/bin/curl}
+PROBE_URL=${PSWGATE_PROBE_URL:-https://www.google.com/generate_204}
+SOCKS=${PSWGATE_SOCKS:-127.0.0.1:1070}
+PROBE_TIMEOUT=${PSWGATE_PROBE_TIMEOUT:-12}
+FAIL_LIMIT=${PSWGATE_FAIL_LIMIT:-3}
+INT_OPEN=${PSWGATE_INT_OPEN:-15}
+INT_CLOSED=${PSWGATE_INT_CLOSED:-5}
+
+log() { echo "$(date '+%F %T') $*" >> "$LOG"; }
+uget() { uci -q get "$1" 2>/dev/null; }
+tbl_exists() { [ -x "$NFT" ] && "$NFT" list table inet "$TBL" >/dev/null 2>&1; }
+is_ip4() { echo "$1" | grep -qE '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'; }
+is_ip6() { echo "$1" | grep -q ':' && echo "$1" | grep -qE '^[0-9a-fA-F:]+$'; }
+
+lock() {
+	i=0
+	while ! mkdir "$LOCK" 2>/dev/null; do
+		p=$(cat "$LOCK/pid" 2>/dev/null)
+		if [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; then
+			rm -rf "$LOCK" 2>/dev/null
+			i=$((i+1))
+			[ "$i" -ge 10 ] && return 1
+			continue
+		fi
+		i=$((i+1))
+		[ "$i" -ge 8 ] && return 1
+		sleep 1
+	done
+	echo $$ > "$LOCK/pid" 2>/dev/null
+	return 0
+}
+unlock() { rm -rf "$LOCK" 2>/dev/null; }
+
+g_enabled() {
+	[ "${PSWGATE_FORCE:-0}" = "1" ] && return 0
+	[ -f /etc/config/passwall ] || return 1
+	[ "$(uget passwall.@global[0].enabled)" = "1" ] || return 1
+	[ -n "$(uget passwall.@global[0].node)" ] || return 1
+	return 0
+}
+
+bypass_active() {
+	[ -f "$BYPASS" ] || return 1
+	b=$(cat "$BYPASS" 2>/dev/null)
+	[ -n "$b" ] && [ "$b" -gt "$(date +%s)" ] 2>/dev/null
+}
+
+node_hosts() {
+	n=$(uget passwall.@global[0].node)
+	[ -n "$n" ] || return 0
+	a=$(uget "passwall.$n.address")
+	if [ -n "$a" ]; then
+		echo "$a"
+	else
+		for s in $(uci show passwall 2>/dev/null | sed -n 's/^passwall\.\([^.=]*\)=nodes$/\1/p'); do
+			a2=$(uget "passwall.$s.address")
+			[ -n "$a2" ] && echo "$a2"
+		done
+	fi
+}
+
+resolve4() {
+	case "$1" in
+		*[!0-9a-fA-F:.]*) timeout 4 nslookup "$1" 2>/dev/null | awk '/^Name:/{f=1;next} f&&/^Address/{print $NF}' | grep -v ':' ;;
+		*:*) : ;;
+		*) echo "$1" ;;
+	esac
+}
+resolve6() {
+	case "$1" in
+		*[!0-9a-fA-F:.]*) timeout 4 nslookup "$1" 2>/dev/null | awk '/^Name:/{f=1;next} f&&/^Address/{print $NF}' | grep ':' ;;
+		*:*) echo "$1" ;;
+		*) : ;;
+	esac
+}
+
+resolved_ips() {
+	fam=$1
+	for h in $(node_hosts); do
+		if [ "$fam" = "4" ]; then resolve4 "$h"; else resolve6 "$h"; fi
+	done
+}
+
+cached_ips() {
+	fam=$1
+	[ -f "$NODECACHE" ] || return 0
+	while read -r ip f; do
+		[ "$f" = "$fam" ] || continue
+		if [ "$fam" = "4" ]; then is_ip4 "$ip" || continue; else is_ip6 "$ip" || continue; fi
+		echo "$ip"
+	done < "$NODECACHE"
+}
+
+all_ips() {
+	{ resolved_ips "$1"; cached_ips "$1"; } | awk 'NF && !seen[$0]++'
+}
+
+join_ips() {
+	awk 'NF && !seen[$0]++' | tr '\n' ' ' | sed 's/  */ /g; s/^ //; s/ $//; s/ /, /g'
+}
+
+save_cache() {
+	r4=$1; r6=$2
+	[ -n "$r4$r6" ] || return 0
+	new=$( { for i in $r4; do echo "$i 4"; done; for i in $r6; do echo "$i 6"; done; } )
+	[ "$new" = "$(cat "$NODECACHE" 2>/dev/null)" ] && return 0
+	printf '%s\n' "$new" > "$NODECACHE" 2>/dev/null
+}
+
+add_node_ips() {
+	tbl_exists || return 0
+	r4=$(resolved_ips 4); r6=$(resolved_ips 6)
+	for ip in $r4; do
+		"$NFT" add element inet "$TBL" node4 "{ $ip }" 2>/dev/null
+	done
+	for ip in $r6; do
+		"$NFT" add element inet "$TBL" node6 "{ $ip }" 2>/dev/null
+	done
+	save_cache "$r4" "$r6"
+}
+
+refresh_node_ips() {
+	now=$(date +%s)
+	last=$(cat "$RESOLVE_STAMP" 2>/dev/null || echo 0)
+	[ $((now - last)) -lt 30 ] && return 0
+	echo "$now" > "$RESOLVE_STAMP" 2>/dev/null
+	add_node_ips
+}
+
+track_list() {
+	t=$(uci -q get mwan3.wwan.track_ip 2>/dev/null)
+	[ -z "$t" ] && t="1.1.1.1 8.8.8.8 208.67.222.222 208.67.220.220"
+	out=""
+	for i in $t; do
+		echo "$i" | grep -qE '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' || continue
+		out="${out:+$out, }$i"
+	done
+	[ -n "$out" ] && echo "$out"
+}
+
+build() {
+	mode=$1
+	[ -x "$NFT" ] || return 0
+	lock || return 1
+	tbl_exists && del="delete table inet $TBL" || del=""
+	TRACK=$(track_list)
+	[ -n "$TRACK" ] || TRACK="1.1.1.1, 8.8.8.8"
+	# resolve first, then bake the result into the sets: no empty-set window
+	R4=$(resolved_ips 4); R6=$(resolved_ips 6)
+	N4=$( { echo "$R4"; cached_ips 4; } | join_ips )
+	N6=$( { echo "$R6"; cached_ips 6; } | join_ips )
+	E4=""
+	[ -n "$N4" ] && E4="elements = { $N4 };"
+	E6=""
+	[ -n "$N6" ] && E6="elements = { $N6 };"
+	{
+		[ -n "$del" ] && echo "$del"
+		echo "add table inet $TBL"
+		echo "add counter inet $TBL fwd_drop"
+		echo "add counter inet $TBL out_drop"
+		echo "add set inet $TBL local4 { type ipv4_addr; flags interval; elements = { 0.0.0.0/8, 10.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 255.255.255.255/32 } }"
+		echo "add set inet $TBL local6 { type ipv6_addr; flags interval; elements = { ::1/128, fe80::/10, ff00::/8 } }"
+		echo "add set inet $TBL node4 { type ipv4_addr; flags interval; $E4 }"
+		echo "add set inet $TBL node6 { type ipv6_addr; flags interval; $E6 }"
+		echo "add set inet $TBL track4 { type ipv4_addr; flags interval; elements = { $TRACK } }"
+		echo "add chain inet $TBL gfwd { type filter hook forward priority filter + 10; policy drop; }"
+		echo "add rule inet $TBL gfwd ip daddr @local4 accept"
+		echo "add rule inet $TBL gfwd ip6 daddr @local6 accept"
+		echo "add rule inet $TBL gfwd ip daddr != @local4 log prefix \"PSWGATE-FWD \" level warn limit rate 6/minute counter name fwd_drop drop"
+		echo "add rule inet $TBL gfwd ip6 daddr != @local6 log prefix \"PSWGATE-FWD6 \" level warn limit rate 6/minute counter name fwd_drop drop"
+		if [ "$mode" = "closed" ]; then
+			echo "add chain inet $TBL gout { type filter hook output priority filter + 10; policy drop; }"
+			echo "add rule inet $TBL gout oifname \"lo\" accept"
+			echo "add rule inet $TBL gout ip daddr @local4 accept"
+			echo "add rule inet $TBL gout ip6 daddr @local6 accept"
+			echo "add rule inet $TBL gout ip daddr @node4 accept"
+			echo "add rule inet $TBL gout ip6 daddr @node6 accept"
+			echo "add rule inet $TBL gout ip daddr @track4 accept"
+			echo "add rule inet $TBL gout udp dport 53 accept"
+			echo "add rule inet $TBL gout tcp dport 53 accept"
+			echo "add rule inet $TBL gout udp dport 123 accept"
+			echo "add rule inet $TBL gout udp sport 68 udp dport 67 accept"
+			echo "add rule inet $TBL gout udp dport 547 accept"
+			echo "add rule inet $TBL gout log prefix \"PSWGATE-OUT \" level warn limit rate 6/minute counter name out_drop drop"
+		fi
+	} | "$NFT" -f - 2>/dev/null
+	rc=$?
+	if [ "$rc" = "0" ]; then
+		echo "$mode" > "$MODE" 2>/dev/null
+		save_cache "$R4" "$R6"
+	fi
+	unlock
+	return "$rc"
+}
+
+apply_now() {
+	if ! g_enabled; then
+		"$NFT" delete table inet "$TBL" 2>/dev/null
+		rm -f "$MODE" 2>/dev/null
+		return 0
+	fi
+	st=$(cat "$STATE" 2>/dev/null)
+	[ -z "$st" ] && st=closed
+	if bypass_active; then
+		build open
+		return 0
+	fi
+	build "$st"
+}
+
+# Called by the firewall include at boot/reload: fail-closed unless the tunnel is alive.
+apply_boot() {
+	if ! g_enabled; then
+		"$NFT" delete table inet "$TBL" 2>/dev/null
+		rm -f "$MODE" 2>/dev/null
+		return 0
+	fi
+	if bypass_active; then
+		echo open > "$STATE"; build open; return 0
+	fi
+	if probe_ok; then
+		echo open > "$STATE"; build open
+	else
+		echo closed > "$STATE"; build closed
+	fi
+}
+
+probe_ok() {
+	for u in "$PROBE_URL" "https://www.gstatic.com/generate_204"; do
+		[ -n "$u" ] || continue
+		"$CURL" -s -o /dev/null --connect-timeout "$PROBE_TIMEOUT" -m "$PROBE_TIMEOUT" -x "socks5h://$SOCKS" "$u" >/dev/null 2>&1 && return 0
+	done
+	return 1
+}
+
+tick() {
+	if ! g_enabled; then
+		"$NFT" delete table inet "$TBL" 2>/dev/null
+		rm -f "$MODE" 2>/dev/null
+		echo closed > "$STATE" 2>/dev/null
+		return 0
+	fi
+	if bypass_active; then
+		build open
+		return 0
+	fi
+	if ! ip route show default 2>/dev/null | grep -q .; then
+		if [ "$(cat "$STATE" 2>/dev/null)" != "closed" ]; then
+			echo closed > "$STATE"; build closed; log "no uplink -> gate closed"
+		elif ! tbl_exists; then
+			build closed
+		fi
+		return 0
+	fi
+	cur=$(cat "$STATE" 2>/dev/null || echo closed)
+	built=$(cat "$MODE" 2>/dev/null)
+	if ! tbl_exists || [ "$built" != "$cur" ]; then
+		build "$cur" || log "nft load failed (want $cur, have ${built:-none})"
+	fi
+	refresh_node_ips
+	if probe_ok; then
+		echo 0 > "$FAILS"
+		s=$(cat "$STRIKES" 2>/dev/null || echo 0); s=$((s+1)); echo "$s" > "$STRIKES"
+		if [ "$s" -ge 2 ] && [ "$(cat "$STATE" 2>/dev/null)" != "open" ]; then
+			echo open > "$STATE"; build open; log "tunnel OK -> gate open"
+		fi
+	else
+		echo 0 > "$STRIKES"
+		f=$(cat "$FAILS" 2>/dev/null || echo 0); f=$((f+1)); echo "$f" > "$FAILS"
+		if [ "$f" -ge "$FAIL_LIMIT" ] && [ "$(cat "$STATE" 2>/dev/null)" != "closed" ]; then
+			echo closed > "$STATE"; build closed; log "tunnel down ($f probes) -> gate closed"
+		fi
+	fi
+}
+
+do_loop() {
+	while :; do
+		tick
+		if [ "$(cat "$STATE" 2>/dev/null)" = "open" ]; then
+			sleep "$INT_OPEN"
+		else
+			sleep "$INT_CLOSED"
+		fi
+	done
+}
+
+case "${1:-}" in
+	apply) apply_now ;;
+	open) echo open > "$STATE"; apply_now ;;
+	close) echo closed > "$STATE"; apply_now ;;
+	bypass) echo $(( $(date +%s) + ${2:-900} )) > "$BYPASS"; apply_now ;;
+	unbypass) rm -f "$BYPASS"; apply_now ;;
+	loop) do_loop ;;
+	status) cat "$STATE" 2>/dev/null || echo closed ;;
+	snapshot)
+		echo "state=$(cat "$STATE" 2>/dev/null || echo closed)"
+		echo "table=$(tbl_exists && echo yes || echo no)"
+		echo "cache=$([ -f "$NODECACHE" ] && tr '\n' ' ' < "$NODECACHE" 2>/dev/null)"
+		echo "fwd_drop=$("$NFT" list counter inet "$TBL" fwd_drop 2>/dev/null | tr '\n' ' ')"
+		echo "out_drop=$("$NFT" list counter inet "$TBL" out_drop 2>/dev/null | tr '\n' ' ')"
+		;;
+	tick) tick ;;
+	*) apply_boot ;;
+esac
+
+exit 0
+PSWGATE_EOF
+    chmod 755 /usr/share/passwall-gate.sh 2>/dev/null || true
+
+    cat > /etc/init.d/pswgate <<'PSWINIT_EOF' || true
+#!/bin/sh /etc/rc.common
+START=99
+STOP=10
+USE_PROCD=1
+start_service() {
+	procd_open_instance
+	procd_set_param command /usr/share/passwall-gate.sh loop
+	procd_set_param respawn 3600 5 5
+	procd_close_instance
+}
+PSWINIT_EOF
+    chmod 755 /etc/init.d/pswgate 2>/dev/null || true
+
+    if ! uci -q get firewall.pswgate >/dev/null 2>&1; then
+        uci -q set firewall.pswgate=include
+        uci -q set firewall.pswgate.type='script'
+        uci -q set firewall.pswgate.path='/usr/share/passwall-gate.sh'
+        uci -q set firewall.pswgate.reload='1'
+        uci -q commit firewall 2>/dev/null || true
+    fi
+    /etc/init.d/pswgate enable >/dev/null 2>&1 || true
+    [ -f /var/run/pswgate.state ] || echo open > /var/run/pswgate.state
+    /usr/share/passwall-gate.sh apply >/dev/null 2>&1 || true
+    /etc/init.d/pswgate restart >/dev/null 2>&1 || true
+}
+
+# --- patch: close the gate before passwall tears down its own rules -------------
+# introduced in v2.1.0
+patch_app_gate() {
+    F=/usr/share/passwall/app.sh
+    [ -f "$F" ] || return 0
+    grep -q 'psw-gate-2.1.0' "$F" && { chmod 755 "$F" 2>/dev/null || true; return 0; }
+    cp "$F" "$F.psw-gate-bak" 2>/dev/null || true
+    awk '
+      /^stop\(\) \{/ && !done {
+        print
+        print "\t[ -x /usr/share/passwall-gate.sh ] && /usr/share/passwall-gate.sh close 2>/dev/null || true # psw-gate-2.1.0"
+        done=1
+        next
+      }
+      { print }
+    ' "$F" > "$F.psw-new" || return 0
+    cat "$F.psw-new" > "$F"
+    rm -f "$F.psw-new"
+    chmod 755 "$F" 2>/dev/null || true
+}
+
+
+install_check() {
+    cat > /usr/share/passwall-check.sh <<'PSWCHECK_EOF' || true
+#!/bin/sh
+# PassWall leak checker (autopasswall >= 2.1.0)
+# Reference is the tunnel exit address, learned through the SOCKS proxy, so the
+# same check works on any uplink (ISP, LTE/5G modem, hotspot, tethering).
+# Any observed address that differs from the exit address (and is not a known
+# exit) is a leak.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+GATE=${PSWCHECK_GATE:-/usr/share/passwall-gate.sh}
+BASE4=/root/passwall-check.baseline
+BASE6=/root/passwall-check.baseline6
+EXIT4=/etc/passwall-exit.ip
+TXT=/tmp/passwall-check.txt
+LOG=/tmp/passwall-check.log
+LEAKTMP=/tmp/passwall-check-leaks.log
+ROOT_TXT=/root/passwall-check.txt
+ROOT_LOG=/root/passwall-check.log
+ROOT_LEAK=/root/passwall-check-leaks.log
+CYCLES=/var/run/pswcheck.cycles
+LAST=/var/run/pswcheck.last
+INTERVAL=${PSWCHECK_INTERVAL:-20}
+PERSIST_EVERY=${PSWCHECK_PERSIST:-30}
+SOCKS=${PSWCHECK_SOCKS:-127.0.0.1:1070}
+TBL=${PSWCHECK_TABLE:-pswgate}
+
+log() { echo "$(date '+%F %T') $*" >> "$LOG"; }
+
+is_ip4() { echo "$1" | grep -Eq '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'; }
+
+get_ip4() {
+	for u in https://ifconfig.me/ip https://api.ipify.org https://icanhazip.com; do
+		r=$(curl -4 -s --max-time 5 --connect-timeout 3 -H 'Cache-Control: no-cache' "$u?ts=$(date +%s)" 2>/dev/null | tr -d '\r\n ')
+		is_ip4 "$r" && { echo "$r"; return 0; }
+	done
+	return 1
+}
+
+# Exit address as seen through the tunnel (authoritative reference).
+get_exit4() {
+	for u in https://ifconfig.me/ip https://api.ipify.org https://icanhazip.com; do
+		r=$(curl -4 -s --max-time 6 --connect-timeout 4 -x "socks5h://$SOCKS" -H 'Cache-Control: no-cache' "$u?ts=$(date +%s)" 2>/dev/null | tr -d '\r\n ')
+		is_ip4 "$r" && { echo "$r"; return 0; }
+	done
+	return 1
+}
+
+get_ip6() {
+	for u in https://ifconfig.co https://api64.ipify.org; do
+		r=$(curl -6 -s --max-time 5 --connect-timeout 3 -H 'Cache-Control: no-cache' "$u?ts=$(date +%s)" 2>/dev/null | tr -d '\r\n ')
+		echo "$r" | grep -Eq '^[0-9a-fA-F:]+$' && echo "$r" | grep -q ':' && { echo "$r"; return 0; }
+	done
+	return 1
+}
+
+check_dns() { nslookup google.com 2>/dev/null | grep -q 'Address' && echo ok || echo fail; }
+check_tcp() { curl -4 -k -s -o /dev/null --max-time 4 --connect-timeout 3 https://1.1.1.1/ >/dev/null 2>&1 && echo ok || echo fail; }
+check_icmp() { ping -c1 -W2 8.8.8.8 >/dev/null 2>&1 && echo ok || echo fail; }
+gate_state() { [ -x "$GATE" ] && "$GATE" status 2>/dev/null || echo unknown; }
+table_present() { [ -x /usr/sbin/nft ] && /usr/sbin/nft list table inet "$TBL" >/dev/null 2>&1 && echo yes || echo no; }
+counter_val() {
+	[ -x /usr/sbin/nft ] || { echo 0; return; }
+	/usr/sbin/nft list counter inet "$TBL" "$1" 2>/dev/null | awk '/packets/{for(i=1;i<=NF;i++) if($i=="packets"){print $(i+1); exit}}'
+}
+
+persist() {
+	cp "$TXT" "$ROOT_TXT" 2>/dev/null
+	tail -n 600 "$LOG" > "$ROOT_LOG.tmp" 2>/dev/null && mv "$ROOT_LOG.tmp" "$ROOT_LOG"
+	tail -n 200 "$LEAKTMP" > "$ROOT_LEAK.tmp" 2>/dev/null && mv "$ROOT_LEAK.tmp" "$ROOT_LEAK"
+}
+
+report() {
+	ts=$(date '+%F %T')
+	up=$(cut -d. -f1 /proc/uptime 2>/dev/null)
+	st=$(gate_state)
+	tbl=$(table_present)
+	ip4=$(get_ip4); ip4=${ip4:-}
+	exit4=$(get_exit4); exit4=${exit4:-}
+	prev4=$(cat "$EXIT4" 2>/dev/null)
+	known4=$prev4
+	[ -n "$exit4" ] && known4=$exit4
+	ip6=$(get_ip6); ip6=${ip6:-}
+	dns=$(check_dns)
+	tcp=$(check_tcp)
+	icmp=$(check_icmp)
+	pmode=$(uci -q get passwall.@global[0].tcp_proxy_mode 2>/dev/null)
+	[ -z "$pmode" ] && pmode=empty
+	wan=$(ip route show default 2>/dev/null | awk '{print $3" via "$5}' | head -n1)
+	xray=down
+	pgrep -f "/tmp/etc/passwall/bin/xray" >/dev/null 2>&1 && xray=up
+	base4=$(cat "$BASE4" 2>/dev/null)
+	base6=$(cat "$BASE6" 2>/dev/null)
+	fwd_drop=$(counter_val fwd_drop); fwd_drop=${fwd_drop:-0}
+	out_drop=$(counter_val out_drop); out_drop=${out_drop:-0}
+
+	# learn/refresh the tunnel exit address (never store a known ISP address)
+	if [ -n "$exit4" ] && [ "$exit4" != "$base4" ] && [ "$exit4" != "$prev4" ]; then
+		echo "$exit4" > "$EXIT4" 2>/dev/null
+		known4=$exit4
+	fi
+
+	if [ "$tbl" != "yes" ]; then
+		verdict="NO_GATE"
+	elif [ -n "$base4" ] && [ "$ip4" = "$base4" ]; then
+		verdict="LEAK"
+	elif [ -z "$ip4" ]; then
+		if [ "$st" = "closed" ]; then verdict="BLOCKED_OK"; else verdict="TUNNEL_FAIL"; fi
+	elif [ -z "$known4" ]; then
+		verdict="NO_REFERENCE"
+	elif [ "$ip4" = "$known4" ]; then
+		verdict="OK"
+	else
+		verdict="LEAK"
+	fi
+	if [ -n "$base6" ] && [ "$ip6" = "$base6" ]; then
+		verdict="${verdict}+V6_LEAK"
+	fi
+	if [ "$pmode" = "disable" ] || [ "$pmode" = "empty" ]; then
+		verdict="${verdict}+PROXY_DISABLED"
+	fi
+
+	{
+		echo "=== PassWall check $ts (uptime ${up}s) ==="
+		echo "verdict=$verdict"
+		echo "gate=$st  table=$tbl  xray=$xray  proxy_mode=$pmode"
+		echo "ipv4=${ip4:-none}  exit4=${known4:-unknown}"
+		echo "ipv6=${ip6:-none}"
+		echo "baseline4=${base4:-not-set}  baseline6=${base6:-not-set}"
+		echo "dns=$dns  tcp443=$tcp  icmp8.8.8.8=$icmp"
+		echo "wan=${wan:-none}"
+		echo "fwd_drop_packets=$fwd_drop  out_drop_packets=$out_drop"
+		echo "--- recent gate drops ---"
+		logread 2>/dev/null | grep 'PSWGATE-' | tail -n 5
+	} > "$TXT"
+
+	compact="$ts uptime=${up}s verdict=$verdict gate=$st table=$tbl proxy_mode=$pmode ipv4=${ip4:-none} exit4=${known4:-unknown} ipv6=${ip6:-none} dns=$dns tcp=$tcp icmp=$icmp fwd_drop=$fwd_drop out_drop=$out_drop"
+	log "$compact"
+
+	leak=0
+	echo "$verdict" | grep -q 'LEAK' && { leak=1; cat "$TXT" >> "$LEAKTMP"; }
+
+	c=$(cat "$CYCLES" 2>/dev/null || echo 0); c=$((c+1)); echo "$c" > "$CYCLES" 2>/dev/null
+	cur="$st/$verdict"
+	if [ "$leak" = 1 ] || [ "$c" = 1 ] || [ "$cur" != "$(cat "$LAST" 2>/dev/null)" ] || [ $((c % PERSIST_EVERY)) -eq 0 ]; then
+		persist
+		echo "$cur" > "$LAST" 2>/dev/null
+	fi
+
+	tail -n 600 "$LOG" > "$LOG.tmp" 2>/dev/null && mv "$LOG.tmp" "$LOG"
+	tail -n 200 "$LEAKTMP" > "$LEAKTMP.tmp" 2>/dev/null && mv "$LEAKTMP.tmp" "$LEAKTMP"
+	cat "$TXT"
+}
+
+baseline() {
+	if [ -n "$1" ]; then
+		is_ip4 "$1" || { echo "bad IPv4: $1"; return 1; }
+		echo "$1" > "$BASE4"
+		echo "baseline4 saved manually: $1"
+		return 0
+	fi
+	echo "WARNING: passwall will be stopped for ~10s to measure the real uplink IP."
+	[ -x "$GATE" ] && "$GATE" bypass 300 >/dev/null 2>&1
+	/etc/init.d/passwall stop >/dev/null 2>&1
+	sleep 3
+	ip4=$(get_ip4); ip6=$(get_ip6)
+	/etc/init.d/passwall start >/dev/null 2>&1
+	[ -x "$GATE" ] && "$GATE" unbypass >/dev/null 2>&1
+	if [ -n "$ip4" ]; then echo "$ip4" > "$BASE4"; echo "baseline4 saved: $ip4"; else echo "failed to measure IPv4 baseline"; fi
+	if [ -n "$ip6" ]; then echo "$ip6" > "$BASE6"; echo "baseline6 saved: $ip6"; fi
+}
+
+case "${1:-once}" in
+	once) report ;;
+	loop) while :; do report >/dev/null 2>&1; sleep "$INTERVAL"; done ;;
+	baseline) baseline "$2" ;;
+	status) cat "$ROOT_TXT" 2>/dev/null || report ;;
+	*) report ;;
+esac
+	exit 0
+PSWCHECK_EOF
+    chmod 755 /usr/share/passwall-check.sh 2>/dev/null || true
+
+    cat > /etc/init.d/pswcheck <<'PSWCHECK_INIT_EOF' || true
+#!/bin/sh /etc/rc.common
+START=99
+STOP=10
+USE_PROCD=1
+start_service() {
+	procd_open_instance
+	procd_set_param command /usr/share/passwall-check.sh loop
+	procd_set_param respawn 3600 5 5
+	procd_close_instance
+}
+PSWCHECK_INIT_EOF
+    chmod 755 /etc/init.d/pswcheck 2>/dev/null || true
+    /etc/init.d/pswcheck enable >/dev/null 2>&1 || true
+    /etc/init.d/pswcheck restart >/dev/null 2>&1 || true
+}
+
+
+# --- repair: this project is global-proxy only; 'disable' means no proxying at all ---
+# introduced in v2.1.2
+repair_proxy_mode() {
+    changed=0
+    tm=$(uci -q get passwall.@global[0].tcp_proxy_mode 2>/dev/null)
+    case "$tm" in ""|"disable")
+        uci -q set passwall.@global[0].tcp_proxy_mode='global'; changed=1 ;;
+    esac
+    um=$(uci -q get passwall.@global[0].udp_proxy_mode 2>/dev/null)
+    case "$um" in ""|"disable")
+        uci -q set passwall.@global[0].udp_proxy_mode='global'; changed=1 ;;
+    esac
+    if [ "$changed" = "1" ]; then
+        uci -q commit passwall 2>/dev/null || true
+        PW_MODE_CHANGED=1
+        print_info "proxy mode was disabled -> repaired to global"
+    fi
+}
+
+
+install_mss() {
+    cat > /usr/share/passwall-mss.sh <<'PSWMSS_EOF' || true
+#!/bin/sh
+# PassWall MSS/MTU fix (autopasswall >= 2.1.0)
+# Mobile networks frequently drop ICMP "fragmentation needed", so PMTUD breaks
+# and full-size TCP segments silently disappear: ping and TLS ClientHello pass,
+# but real transfers stall. Fix: clamp MSS on forwarded TCP and cap the MTU of
+# mobile uplinks.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+MTU=${PSWMSS_MTU:-1200}
+
+for cmd in iptables ip6tables; do
+	command -v "$cmd" >/dev/null 2>&1 || continue
+	"$cmd" -t mangle -C FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null ||
+		"$cmd" -t mangle -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null
+done
+
+for d in /sys/class/net/wwan* /sys/class/net/ppp* /sys/class/net/usb*; do
+	[ -d "$d" ] || continue
+	n=${d##*/}
+	cur=$(cat "$d/mtu" 2>/dev/null)
+	[ -n "$cur" ] || continue
+	[ "$cur" -gt "$MTU" ] 2>/dev/null || continue
+	ip link set dev "$n" mtu "$MTU" 2>/dev/null
+done
+
+exit 0
+PSWMSS_EOF
+    chmod 755 /usr/share/passwall-mss.sh 2>/dev/null || true
+
+    if ! uci -q get firewall.pswmss >/dev/null 2>&1; then
+        uci -q set firewall.pswmss=include
+        uci -q set firewall.pswmss.type='script'
+        uci -q set firewall.pswmss.path='/usr/share/passwall-mss.sh'
+        uci -q set firewall.pswmss.reload='1'
+        uci -q commit firewall 2>/dev/null || true
+    fi
+    /usr/share/passwall-mss.sh >/dev/null 2>&1 || true
+}
+
 apply_router_fixes() {
     [ -f /etc/config/passwall ] || return 0
     print_info "$T_FIX_APPLY"
     ( setup_resilience ) 2>/dev/null || true
+    repair_proxy_mode   || true
+    install_gate        || true
+    install_check       || true
+    install_mss         || true
     # init.d/passwall executes app.sh directly -> make sure the exec bit is set
     # (v2.0.1 dropped it: awk+mv replaced the file; init.d then failed silently)
     [ -f /usr/share/passwall/app.sh ] && chmod 755 /usr/share/passwall/app.sh 2>/dev/null || true
     patch_xray_gomem    || true
     patch_hotplug_debounce || true
+    patch_app_gate      || true
     print_ok "$T_FIX_OK"
 }
 
@@ -713,7 +1403,12 @@ run_as_manager() {
             [ "$VAL" = "1" ] && print_ok "PassWall: ENABLED" || print_info "PassWall: DISABLED"
             ;;
         raw-config) cat /etc/config/passwall ;;
+        check)  /usr/share/passwall-check.sh once ;;
+        check-baseline|check-base) /usr/share/passwall-check.sh baseline ;;
+        mtu|mss) /usr/share/passwall-mss.sh ;;
+        repair) repair_proxy_mode; /etc/init.d/passwall restart ;;
         update|upgrade)
+            [ -x /usr/share/passwall-gate.sh ] && /usr/share/passwall-gate.sh bypass 1800 >/dev/null 2>&1 || true
             TMP_MGR="/tmp/passwall_remote.$$"
             if fetch_to "$SCRIPT_URL" "$TMP_MGR"; then
                 tr -d '\r' < "$TMP_MGR" > "${TMP_MGR}.c" && mv -f "${TMP_MGR}.c" "$TMP_MGR"
@@ -805,10 +1500,13 @@ sing-box    sing-box"
             if [ -f "$UPD_FLAG" ]; then
                 rm -f "$UPD_FLAG"
                 apply_router_fixes
+                [ -x /usr/share/passwall-gate.sh ] && /usr/share/passwall-gate.sh unbypass >/dev/null 2>&1 || true
                 /etc/init.d/passwall restart >/dev/null 2>&1 || true
                 print_ok "$TXT_SVC_RESTARTED"
             else
                 apply_router_fixes
+                [ "${PW_MODE_CHANGED:-0}" = "1" ] && /etc/init.d/passwall restart >/dev/null 2>&1 || true
+                [ -x /usr/share/passwall-gate.sh ] && /usr/share/passwall-gate.sh unbypass >/dev/null 2>&1 || true
                 print_ok "$TXT_UP_TO_DATE"
             fi
             ;;
@@ -847,6 +1545,23 @@ sing-box    sing-box"
             rm -rf /etc/config/passwall /etc/config/passwall_server /usr/share/passwall /tmp/etc/passwall /tmp/log/passwall* "$CONF_LANG" 2>/dev/null || true
             rm -f /usr/bin/psw-watchdog.sh /usr/bin/pw-restart.sh 2>/dev/null || true
             sed -i '/psw-watchdog/d;/zram compact/d' /etc/crontabs/root 2>/dev/null || true
+            [ -x /etc/init.d/pswgate ] && /etc/init.d/pswgate stop >/dev/null 2>&1 || true
+            [ -x /etc/init.d/pswgate ] && /etc/init.d/pswgate disable >/dev/null 2>&1 || true
+            rm -f /etc/init.d/pswgate /etc/rc.d/S99pswgate /usr/share/passwall-gate.sh 2>/dev/null || true
+            [ -x /etc/init.d/pswcheck ] && /etc/init.d/pswcheck stop >/dev/null 2>&1 || true
+            [ -x /etc/init.d/pswcheck ] && /etc/init.d/pswcheck disable >/dev/null 2>&1 || true
+            rm -f /etc/init.d/pswcheck /etc/rc.d/S99pswcheck /usr/share/passwall-check.sh /tmp/passwall-check.* 2>/dev/null || true
+            rm -f /etc/passwall-gate.nodes 2>/dev/null || true
+            rm -f /etc/passwall-exit.ip 2>/dev/null || true
+            uci -q delete firewall.pswmss 2>/dev/null || true
+            uci -q commit firewall 2>/dev/null || true
+            rm -f /usr/share/passwall-mss.sh 2>/dev/null || true
+            rm -f /etc/passwall-exit.ip 2>/dev/null || true
+            rm -f /etc/passwall-gate.nodes 2>/dev/null || true
+            rm -f /etc/passwall-gate.nodes 2>/dev/null || true
+            uci -q delete firewall.pswgate 2>/dev/null || true
+            uci -q commit firewall 2>/dev/null || true
+            nft delete table inet pswgate 2>/dev/null || true
             /etc/init.d/cron restart >/dev/null 2>&1 || true
             print_ok "$TXT_PURGE_DONE"
             rm -f /usr/bin/passwall
@@ -936,6 +1651,9 @@ if [ -n "$FREE_KB" ]; then
         die "$(printf "$T_SPACE_LOW" "$FREE_KB")"
     fi
 fi
+
+# 2b. Если gate уже стоит — временно пропускаем прямой выход на время установки
+[ -x /usr/share/passwall-gate.sh ] && /usr/share/passwall-gate.sh bypass 1800 >/dev/null 2>&1 || true
 
 # 3. Интернет
 print_info "$T_NET_CHECK"
