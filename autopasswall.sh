@@ -3,8 +3,8 @@
 set -e
 
 # === Версия утилиты ===
-VERSION="2.0.0"
-VERSION_DATE="05-OCT-2026"
+VERSION="2.0.2"
+VERSION_DATE="08-NOV-2026"
 BASE_URL="https://raw.githubusercontent.com/cbfst/pr-passwall/main/package"
 API_URL="https://codeberg.org/api/v1/repos/cbfst/pr-passwall/contents/package"
 SCRIPT_URL="https://raw.githubusercontent.com/cbfst/pr-passwall/main/autopasswall.sh"
@@ -54,6 +54,8 @@ load_lang_strings() {
             T_INSTALL_FAIL="Критическая ошибка: не удалось установить %s"
             T_CONFIGURING="Применение конфигурации PassWall (Global Proxy, Iptables)..."
             T_CONF_OK="Конфигурация применена"
+            T_FIX_APPLY="Применение системных исправлений (zram, watchdog, лимиты памяти Xray)..."
+            T_FIX_OK="Системные исправления применены"
             T_CLEANUP="Очистка временных файлов инсталлятора..."
             T_MANAGER_INST="Установка команды управления 'passwall'..."
             T_MANAGER_OK="Команда 'passwall' зарегистрирована"
@@ -135,6 +137,8 @@ load_lang_strings() {
             T_INSTALL_FAIL="Error crítico: No se pudo instalar %s"
             T_CONFIGURING="Aplicando configuración de PassWall (Global, Iptables)..."
             T_CONF_OK="Configuración aplicada"
+            T_FIX_APPLY="Aplicando correcciones del sistema (zram, watchdog, límites de memoria de Xray)..."
+            T_FIX_OK="Correcciones del sistema aplicadas"
             T_CLEANUP="Limpiando archivos temporales..."
             T_MANAGER_INST="Instalando gestor de comandos 'passwall'..."
             T_MANAGER_OK="Comando 'passwall' registrado"
@@ -216,6 +220,8 @@ load_lang_strings() {
             T_INSTALL_FAIL="Kritischer Fehler: Installation von %s fehlgeschlagen"
             T_CONFIGURING="Wende PassWall-Konfiguration an (Global, Iptables)..."
             T_CONF_OK="Konfiguration angewendet"
+            T_FIX_APPLY="Wende Systemkorrekturen an (zram, Watchdog, Xray-Speicherlimits)..."
+            T_FIX_OK="Systemkorrekturen angewendet"
             T_CLEANUP="Bereinige temporäre Installationsdateien..."
             T_MANAGER_INST="Installiere 'passwall' Befehls-Manager..."
             T_MANAGER_OK="Befehl 'passwall' registriert"
@@ -297,6 +303,8 @@ load_lang_strings() {
             T_INSTALL_FAIL="Critical error: Failed to install %s"
             T_CONFIGURING="Applying PassWall baseline configuration (Global mode, Iptables)..."
             T_CONF_OK="Configuration applied"
+            T_FIX_APPLY="Applying system fixes (zram, watchdog, Xray memory limits)..."
+            T_FIX_OK="System fixes applied"
             T_CLEANUP="Cleaning temporary installation files..."
             T_MANAGER_INST="Installing 'passwall' command manager..."
             T_MANAGER_OK="Registered 'passwall' command"
@@ -550,6 +558,139 @@ install_smart_pkg() {
 }
 
 # ==============================================================================
+# SYSTEM FIXES  (applied on install and on update)
+# ==============================================================================
+
+# --- plain setup (no patching of package files) ------------------------------
+setup_resilience() {
+    # swap via zram (128MB RAM devices -> prevents OOM kills of the proxy core)
+    if ! opkg list-installed 2>/dev/null | grep -q '^zram-swap '; then
+        opkg install kmod-zram zram-swap >/dev/null 2>&1 || true
+    fi
+    if [ -x /etc/init.d/zram ]; then
+        FM=$(uci -q get system.@system[0].zram_size_mb 2>/dev/null) || true
+        [ "$FM" = "128" ] || { uci -q set system.@system[0].zram_size_mb=128; uci -q commit system; } || true
+        [ -L /etc/rc.d/S15zram ] || /etc/init.d/zram enable >/dev/null 2>&1 || true
+        CUR=$(awk '/zram/{print $3}' /proc/swaps 2>/dev/null)
+        if [ "${CUR:-0}" -lt 120000 ] 2>/dev/null; then
+            /etc/init.d/zram stop  >/dev/null 2>&1 || true
+            sleep 1
+            /etc/init.d/zram start >/dev/null 2>&1 || true
+            sleep 1
+        fi
+    fi
+
+    # make the kernel actually use the swap
+    grep -q 'vm.swappiness' /etc/sysctl.conf 2>/dev/null || echo 'vm.swappiness=100' >> /etc/sysctl.conf
+    sysctl -w vm.swappiness=100 >/dev/null 2>&1 || true
+
+    # helper modules used by the transparent proxy
+    if ! opkg list-installed 2>/dev/null | grep -q '^iptables-mod-socket '; then
+        opkg install iptables-mod-socket iptables-mod-iprange >/dev/null 2>&1 || true
+    fi
+
+    # debounced restart helper (used by the hotplug patch below)
+    cat > /usr/bin/pw-restart.sh <<'EOS' || true
+#!/bin/sh
+STAMP=/var/run/passwall.last_restart
+NOW=$(date +%s); LAST=$(cat "$STAMP" 2>/dev/null || echo 0)
+[ $((NOW - LAST)) -lt 45 ] && exit 0
+echo "$NOW" > "$STAMP"
+/etc/init.d/passwall restart >/dev/null 2>&1 &
+EOS
+    chmod +x /usr/bin/pw-restart.sh 2>/dev/null || true
+
+    # health watchdog: full passwall restart (rebuilds iptables), not a bare respawn
+    cat > /usr/bin/psw-watchdog.sh <<'EOS' || true
+#!/bin/sh
+LOG=/root/passwall-watchdog.log
+UP=$(awk '{print int($1)}' /proc/uptime 2>/dev/null || echo 9999)
+[ "$UP" -lt 180 ] && exit 0
+[ "$(uci -q get passwall.@global[0].enabled 2>/dev/null)" = "1" ] || exit 0
+[ -n "$(uci -q get passwall.@global[0].node 2>/dev/null)" ] || exit 0
+STRIKES=/tmp/psw_watchdog.strikes
+STAMP=/var/run/passwall.last_restart
+NOW=$(date +%s); LAST=$(cat "$STAMP" 2>/dev/null || echo 0)
+forced=0
+core=0
+pgrep -f "/tmp/etc/passwall/bin/xray" >/dev/null 2>&1 && core=1
+pgrep -f "/tmp/etc/passwall/bin/sing-box" >/dev/null 2>&1 && core=1
+if [ "$core" = 0 ]; then
+  forced=1; msg="proxy core not running"
+elif ! curl -s -o /dev/null -m 6 -x socks5h://127.0.0.1:1070 \
+      "https://www.google.com/generate_204?cb=$NOW" >/dev/null 2>&1; then
+  s=$(cat "$STRIKES" 2>/dev/null || echo 0); s=$((s+1)); echo "$s" > "$STRIKES"
+  msg="probe FAIL (strike $s)"; [ "$s" -ge 2 ] && forced=1
+else
+  echo 0 > "$STRIKES"; msg="probe ok"
+fi
+if [ "$forced" = 1 ]; then
+  [ $((NOW - LAST)) -lt 90 ] && { echo "$(date '+%F %T') $msg -> skip" >>"$LOG"; exit 0; }
+  echo "$NOW" > "$STAMP"
+  echo "$(date '+%F %T') $msg -> RESTART" >>"$LOG"
+  /etc/init.d/passwall restart >/dev/null 2>&1
+  echo 0 > "$STRIKES"
+else
+  echo "$(date '+%F %T') $msg" >>"$LOG"
+fi
+tail -n 300 "$LOG" > "$LOG.tmp" 2>/dev/null && mv "$LOG.tmp" "$LOG"
+EOS
+    chmod +x /usr/bin/psw-watchdog.sh 2>/dev/null || true
+
+    # schedule the watchdog + periodic zram compaction
+    touch /etc/crontabs/root 2>/dev/null || true
+    grep -q 'psw-watchdog' /etc/crontabs/root || echo "*/2 * * * * /usr/bin/psw-watchdog.sh >/dev/null 2>&1" >> /etc/crontabs/root
+    grep -q 'zram compact'  /etc/crontabs/root || echo "17 */6 * * * /etc/init.d/zram compact >/dev/null 2>&1" >> /etc/crontabs/root
+    /etc/init.d/cron restart >/dev/null 2>&1 || true
+}
+
+# --- patch: xray GOGC/GOMEMLIMIT (keeps the heap small on low-RAM devices) ---
+# introduced in v2.0.1
+# NOTE: init.d/passwall runs app.sh directly, so the exec bit MUST survive.
+patch_xray_gomem() {
+    F=/usr/share/passwall/app.sh
+    [ -f "$F" ] || return 0
+    grep -q 'psw-fix-2.0.1' "$F" && { chmod 755 "$F" 2>/dev/null || true; return 0; }
+    cp "$F" "$F.psw-bak" 2>/dev/null || true
+    awk '
+      /export SS_SYSTEM_DNS_RESOLVER_FORCE_BUILTIN=1/ && !done {
+        print
+        print "\texport GOGC=30          # psw-fix-2.0.1"
+        print "\texport GOMEMLIMIT=48MiB # psw-fix-2.0.1"
+        done=1
+        next
+      }
+      { print }
+    ' "$F" > "$F.psw-new" || return 0
+    # cat-in-place keeps inode + permissions (mv would reset 755 -> 644)
+    cat "$F.psw-new" > "$F"
+    rm -f "$F.psw-new"
+    chmod 755 "$F" 2>/dev/null || true
+}
+
+# --- patch: debounced passwall restart on WAN ifup (kills the restart storm) ---
+# introduced in v2.0.1
+patch_hotplug_debounce() {
+    F=/etc/hotplug.d/iface/98-passwall
+    [ -f "$F" ] || return 0
+    grep -q 'pw-restart' "$F" && return 0
+    cp "$F" "$F.psw-bak" 2>/dev/null || true
+    sed -i 's#/etc/init.d/${CONFIG} restart >/dev/null 2>&1 &#/usr/bin/pw-restart.sh >/dev/null 2>\&1 \&#' "$F" || true
+}
+
+apply_router_fixes() {
+    [ -f /etc/config/passwall ] || return 0
+    print_info "$T_FIX_APPLY"
+    ( setup_resilience ) 2>/dev/null || true
+    # init.d/passwall executes app.sh directly -> make sure the exec bit is set
+    # (v2.0.1 dropped it: awk+mv replaced the file; init.d then failed silently)
+    [ -f /usr/share/passwall/app.sh ] && chmod 755 /usr/share/passwall/app.sh 2>/dev/null || true
+    patch_xray_gomem    || true
+    patch_hotplug_debounce || true
+    print_ok "$T_FIX_OK"
+}
+
+# ==============================================================================
 # РЕЖИМ МЕНЕДЖЕРА (/usr/bin/passwall)
 # ==============================================================================
 run_as_manager() {
@@ -663,9 +804,11 @@ sing-box    sing-box"
 
             if [ -f "$UPD_FLAG" ]; then
                 rm -f "$UPD_FLAG"
+                apply_router_fixes
                 /etc/init.d/passwall restart >/dev/null 2>&1 || true
                 print_ok "$TXT_SVC_RESTARTED"
             else
+                apply_router_fixes
                 print_ok "$TXT_UP_TO_DATE"
             fi
             ;;
@@ -702,6 +845,9 @@ sing-box    sing-box"
             print_info "$TXT_PURGING_ALL"
             IRON_WRAP=1 opkg remove --force-depends luci-app-passwall xray-core openwrt-xray sing-box chinadns-ng dns2socks microsocks tcping 2>/dev/null || true
             rm -rf /etc/config/passwall /etc/config/passwall_server /usr/share/passwall /tmp/etc/passwall /tmp/log/passwall* "$CONF_LANG" 2>/dev/null || true
+            rm -f /usr/bin/psw-watchdog.sh /usr/bin/pw-restart.sh 2>/dev/null || true
+            sed -i '/psw-watchdog/d;/zram compact/d' /etc/crontabs/root 2>/dev/null || true
+            /etc/init.d/cron restart >/dev/null 2>&1 || true
             print_ok "$TXT_PURGE_DONE"
             rm -f /usr/bin/passwall
             ;;
@@ -911,6 +1057,9 @@ uci -q del passwall.@global[0].filter_proxy_mode 2>/dev/null || true
 uci -q del passwall.@global[0].china_list 2>/dev/null || true
 uci -q commit passwall
 print_ok "$T_CONF_OK"
+
+# 10b. Системные исправления (zram, watchdog, лимиты памяти и др.)
+apply_router_fixes
 
 # 11. Менеджер
 print_info "$T_MANAGER_INST"
