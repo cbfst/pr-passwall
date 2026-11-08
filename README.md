@@ -2,7 +2,13 @@
 
 [**<u>English</u>**](README.md) | [Русский](README.ru_RU.md) | [Español](README.es_ES.md) | [Deutsch](README.de_DE.md)
 
-### PassWall v1 Xray Auto-Installer v2.0.2 [08-NOV-2026]
+### PassWall v1 Xray Auto-Installer v2.1.0 [08-NOV-2026]
+
+#### New in 2.1.0
+- Fail-closed gate: after boot nothing leaves the router until the tunnel is verified (only the proxy endpoint, LAN, DNS/NTP), and the source address is checked against the tunnel exit.
+- `passwall check` / `check-baseline`: leak monitor with history and verdicts.
+- MSS clamp + mobile MTU guard (fixes LTE/5G links where PMTUD is filtered), and a tolerant watchdog.
+
 
 An automatic PassWall v1 installer for GL.iNet / OpenWrt — the stack was originally designed to run on **low-power routers with limited resources**. The installation process strictly controls memory usage and free space, removing all system clutter to ensure stable operation of PassWall v1 on modest hardware.
 
