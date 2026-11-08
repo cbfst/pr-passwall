@@ -2,7 +2,7 @@
 
 [English](README.md) | [Русский](README.ru_RU.md) | [Español](README.es_ES.md) | [**<u>Deutsch</u>**](README.de_DE.md)
 
-### PassWall v1 Xray Auto-Installer v2.0.0 [05-OCT-2026]
+### PassWall v1 Xray Auto-Installer v2.0.2 [08-NOV-2026]
 
 Automatischer PassWall-v1-Installer für GL.iNet / OpenWrt — das Stack wurde von Grund auf für den Betrieb auf **schwachen Routern mit begrenzten Ressourcen** entwickelt. Der Installationsprozess kontrolliert streng den Speicherverbrauch und den freien Platz und entfernt gesamten Systemballast, um einen stabilen Betrieb von PassWall v1 auf bescheidener Hardware zu gewährleisten.
 
@@ -21,6 +21,8 @@ Dieses Projekt beseitigt das Problem der Versions-Divergenz. Alle Binärpakete s
 📊 Komfortabler CLI — ein integrierter Konsolen-Manager zur Steuerung des Dienstes, der Logs und der Updates.
 
 🌐 IronUpdate — unstoppable opkg-Updates auf GL.iNet-Routern bei schlechter Konnektivität und nicht erreichbaren Domänen.
+
+🩹 Systemhärtung — automatischer Anti-OOM-Swap (zram), Xray-Speicherlimits und ein selbstheilender Watchdog, damit der Tunnel bei wenig RAM stabil bleibt.
 
 ---
 
