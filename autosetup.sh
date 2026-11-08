@@ -53,7 +53,7 @@ esac
 case "$LANG_CODE" in
     ru)
         T_TITLE="PassWall v1 Auto-Installer"
-        T_SUBTITLE="Версия: 2.0.0 [10.2026] | Сайт: www.cbf.st"
+        T_SUBTITLE="Версия: 2.0.2 [11.2026] | Сайт: www.cbf.st"
         T_TARGET="Роутеры: GL-E750 / GL-E750V2 / GL-AR300M16 (MIPS 24Kc)"
         T_CHECK_NET="Проверка связи с роутером (192.168.8.1)..."
         T_OK_ONLINE="Роутер доступен (192.168.8.1)"
@@ -69,7 +69,7 @@ case "$LANG_CODE" in
         ;;
     es)
         T_TITLE="PassWall v1 Auto-Installer"
-        T_SUBTITLE="Versión: 2.0.0 [10.2026] | Web: www.cbf.st"
+        T_SUBTITLE="Versión: 2.0.2 [11.2026] | Web: www.cbf.st"
         T_TARGET="Routers: GL-E750 / GL-E750V2 / GL-AR300M16 (MIPS 24Kc)"
         T_CHECK_NET="Comprobando conexión con el router (192.168.8.1)..."
         T_OK_ONLINE="Router disponible (192.168.8.1)"
@@ -85,7 +85,7 @@ case "$LANG_CODE" in
         ;;
     de)
         T_TITLE="PassWall v1 Auto-Installer"
-        T_SUBTITLE="Version: 2.0.0 [10.2026] | Web: www.cbf.st"
+        T_SUBTITLE="Version: 2.0.2 [11.2026] | Web: www.cbf.st"
         T_TARGET="Router: GL-E750 / GL-E750V2 / GL-AR300M16 (MIPS 24Kc)"
         T_CHECK_NET="Prüfe Verbindung zum Router (192.168.8.1)..."
         T_OK_ONLINE="Router erreichbar (192.168.8.1)"
@@ -101,7 +101,7 @@ case "$LANG_CODE" in
         ;;
     *)
         T_TITLE="PassWall v1 Auto-Installer"
-        T_SUBTITLE="Version: 2.0.0 [10.2026] | Web: www.cbf.st"
+        T_SUBTITLE="Version: 2.0.2 [11.2026] | Web: www.cbf.st"
         T_TARGET="Target: GL-E750 / GL-E750V2 / GL-AR300M16 (MIPS 24Kc)"
         T_CHECK_NET="Checking connectivity to router (192.168.8.1)..."
         T_OK_ONLINE="Router is reachable at 192.168.8.1"
