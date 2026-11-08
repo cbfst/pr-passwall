@@ -2,7 +2,13 @@
 
 [English](README.md) | [Русский](README.ru_RU.md) | [**<u>Español</u>**](README.es_ES.md) | [Deutsch](README.de_DE.md)
 
-### PassWall v1 Xray Auto-Installer v2.0.2 [08-NOV-2026]
+### PassWall v1 Xray Auto-Installer v2.1.0 [08-NOV-2026]
+
+#### Novedades en 2.1.0
+- Kill switch fail-closed: tras el arranque nada sale hasta verificar el túnel (solo el servidor proxy, LAN, DNS/NTP); la dirección se compara con la salida del túnel.
+- `passwall check` / `check-baseline`: monitor de fugas con historial y veredictos.
+- MSS clamp + protección de MTU para redes móviles y un watchdog tolerante.
+
 
 Instalador automático de PassWall v1 para GL.iNet / OpenWrt — el stack fue diseñado desde el principio para funcionar en **routers de bajo consumo con recursos limitados**. El proceso de instalación controla de forma estricta el consumo de memoria y el espacio libre, eliminando toda la basura del sistema para garantizar un funcionamiento estable de PassWall v1 en hardware modesto.
 
