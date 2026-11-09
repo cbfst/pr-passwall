@@ -4,12 +4,6 @@
 
 ### PassWall v1 Xray Auto-Installer v2.1.0 [08-NOV-2026]
 
-#### New in 2.1.0
-- Fail-closed gate: after boot nothing leaves the router until the tunnel is verified (only the proxy endpoint, LAN, DNS/NTP), and the source address is checked against the tunnel exit.
-- `passwall check` / `check-baseline`: leak monitor with history and verdicts.
-- MSS clamp + mobile MTU guard (fixes LTE/5G links where PMTUD is filtered), and a tolerant watchdog.
-
-
 An automatic PassWall v1 installer for GL.iNet / OpenWrt — the stack was originally designed to run on **low-power routers with limited resources**. The installation process strictly controls memory usage and free space, removing all system clutter to ensure stable operation of PassWall v1 on modest hardware.
 
 This project eliminates the version drift problem. All binary packages are taken from the official upstream repositories of their authors, but they only make it into this project after the entire bundle has been verified for compatibility with real routers. The script deploys a vetted package set in one click, removes conflicting duplicates, applies an unstoppable configuration, and adds a convenient CLI manager for controlling PassWall.
@@ -29,6 +23,15 @@ This project eliminates the version drift problem. All binary packages are taken
 🌐 IronUpdate — unstoppable opkg updates on GL.iNet routers with poor connectivity and unreachable domains.
 
 🩹 System hardening — automatic anti-OOM swap (zram), Xray memory limits and a self-healing watchdog so the tunnel survives low-RAM conditions.
+
+🛡️ Kill switch (fail-closed) — from the very first packet after boot it blocks everything except the proxy, LAN and DNS/NTP until the tunnel is confirmed.<br>
+
+> <sup>For years this bug was open in every build and nobody fixed it. We closed it.</sup><br>
+
+> <sup>**Tunnel is up:** <br>
+💻📱──▶🛡️ PassWall ──▶🟢──▶🌐</sup><br>
+> <sup>**No tunnel:** <br>
+💻📱──▶⛔️ Kill switch ──❌──▶🌐</sup><br>
 
 ---
 
