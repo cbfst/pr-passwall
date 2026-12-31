@@ -149,17 +149,16 @@ The project is developed and maintained by [CyberFantomo Security Technologies](
 
 ---
 
-## ☕ Support the Project
+## ☕ Support the project
 
-If CyberFantomo's work and technical solutions have been useful to you, saved you time, or helped you successfully complete your tasks, you can support the team and contribute to the development of our projects:
+If our work saved you time or helped you ship something useful, you can support the team:
 
-* **XMR:** `89aWEzwwfLJU6SnsNn9MUhQiztdUSPKYjC5TJKrWEAE12RmnNnaegh8jQrmnsynGpXBEqEZAQjGEFPkpF4eJ9xh7LjhnQr3`
 * **BTC:** `37tNE18Qinzkyg6LQTMDoTGysgQ2QajsJp`
+* **XMR:** `89aWEzwwfLJU6SnsNn9MUhQiztdUSPKYjC5TJKrWEAE12RmnNnaegh8jQrmnsynGpXBEqEZAQjGEFPkpF4eJ9xh7LjhnQr3`
+* **USDT TRC-20:** `TVRfnu7rXCCXe1SyJbeRTCC19a1aptsTEx`
+* **TRX:** `TPedCSDS3iKL1PvLqMztGW6axyHQjzNWJR`
 * **LTC:** `LQjhe4FWJ3SpHjaLPLz4sq8ppe7ghJbWjT`
-
-* **USDT TRC-20 / TRX:** `TVRfnu7rXCCXe1SyJbeRTCC19a1aptsTEx`
 * **Gram (ex-TON):** `UQBtB-0ltjdw11y8S2oXKXGqIBDSbXIc8LbxO7LKHn_goJUn`
-> <sup>The Email field is technically required, but the address is not verified. If you wish to stay anonymous, simply enter any random email (for example, `anon@mail.com`).</sup>
 
 ---
 

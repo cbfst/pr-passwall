@@ -4,12 +4,6 @@
 
 ### PassWall v1 Xray Auto-Installer v2.1.0 [08-NOV-2026]
 
-#### Neu in 2.1.0
-- Fail-closed Kill-Switch: nach dem Boot geht nichts hinaus, bis der Tunnel bestätigt ist (nur Proxy-Endpunkt, LAN, DNS/NTP); die Adresse wird mit dem Tunnel-Ausgang verglichen.
-- `passwall check` / `check-baseline`: Leak-Monitor mit Verlauf und Urteilen.
-- MSS-Clamp + MTU-Schutz für Mobilfunknetze und ein toleranter Watchdog.
-
-
 Automatischer PassWall-v1-Installer für GL.iNet / OpenWrt — das Stack wurde von Grund auf für den Betrieb auf **schwachen Routern mit begrenzten Ressourcen** entwickelt. Der Installationsprozess kontrolliert streng den Speicherverbrauch und den freien Platz und entfernt gesamten Systemballast, um einen stabilen Betrieb von PassWall v1 auf bescheidener Hardware zu gewährleisten.
 
 Dieses Projekt beseitigt das Problem der Versions-Divergenz. Alle Binärpakete stammen aus den offiziellen Upstream-Repositories ihrer Autoren, gelangen jedoch erst in dieses Projekt, nachdem das gesamte Ensemble auf Kompatibilität mit echten Routern überprüft wurde. Das Skript stellt mit einem Klick ein verifiziertes Paketset bereit, entfernt konfliktreiche Duplikate, wendet eine unstoppable-Konfiguration an und ergänzt einen komfortablen CLI-Manager zur Steuerung von PassWall.
@@ -29,6 +23,15 @@ Dieses Projekt beseitigt das Problem der Versions-Divergenz. Alle Binärpakete s
 🌐 IronUpdate — unstoppable opkg-Updates auf GL.iNet-Routern bei schlechter Konnektivität und nicht erreichbaren Domänen.
 
 🩹 Systemhärtung — automatischer Anti-OOM-Swap (zram), Xray-Speicherlimits und ein selbstheilender Watchdog, damit der Tunnel bei wenig RAM stabil bleibt.
+
+🛡️ Kill-Switch (fail-closed) — blockiert ab dem ersten Paket nach dem Boot alles außer Proxy, LAN und DNS/NTP, bis der Tunnel bestätigt ist.<br>
+
+> <sup>Jahrelang war dieser Fehler in allen Builds offen und niemand hat ihn behoben. Wir haben ihn geschlossen.</sup><br>
+
+> <sup>**Mit Tunnel:** <br>
+💻📱──▶🛡️ PassWall ──▶🟢──▶🌐</sup><br>
+> <sup>**Ohne Tunnel:** <br>
+💻📱──▶⛔️ Kill-Switch ──❌──▶🌐</sup><br>
 
 ---
 
@@ -146,17 +149,16 @@ Das Projekt wird von [CyberFantomo Security Technologies](https://cbf.st) entwic
 
 ---
 
-## ☕ Das Projekt unterstützen
+## ☕ Projekt unterstützen
 
-Wenn Ihnen die Arbeiten und technischen Lösungen von CyberFantomo nützlich waren, Zeit gespart oder bei der erfolgreichen Umsetzung Ihrer Aufgaben geholfen haben, können Sie das Team unterstützen und einen Beitrag zur Entwicklung unserer Projekte leisten:
+Wenn unsere Arbeit Ihnen Zeit gespart hat, können Sie das Team unterstützen:
 
-* **XMR:** `89aWEzwwfLJU6SnsNn9MUhQiztdUSPKYjC5TJKrWEAE12RmnNnaegh8jQrmnsynGpXBEqEZAQjGEFPkpF4eJ9xh7LjhnQr3`
 * **BTC:** `37tNE18Qinzkyg6LQTMDoTGysgQ2QajsJp`
+* **XMR:** `89aWEzwwfLJU6SnsNn9MUhQiztdUSPKYjC5TJKrWEAE12RmnNnaegh8jQrmnsynGpXBEqEZAQjGEFPkpF4eJ9xh7LjhnQr3`
+* **USDT TRC-20:** `TVRfnu7rXCCXe1SyJbeRTCC19a1aptsTEx`
+* **TRX:** `TPedCSDS3iKL1PvLqMztGW6axyHQjzNWJR`
 * **LTC:** `LQjhe4FWJ3SpHjaLPLz4sq8ppe7ghJbWjT`
-
-* **USDT TRC-20 / TRX:** `TVRfnu7rXCCXe1SyJbeRTCC19a1aptsTEx`
 * **Gram (ex-TON):** `UQBtB-0ltjdw11y8S2oXKXGqIBDSbXIc8LbxO7LKHn_goJUn`
-> <sup>Das E-Mail-Feld ist technisch erforderlich, die Adresse wird jedoch nicht überprüft. Wenn Sie anonym bleiben möchten, geben Sie einfach eine zufällige E-Mail-Adresse ein (z. B. `anon@mail.com`).</sup>
 
 ---
 
