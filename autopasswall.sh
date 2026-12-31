@@ -6,9 +6,9 @@ set -e
 VERSION="2.1.0"
 VERSION_DATE="08-NOV-2026"
 BASE_URL="https://raw.githubusercontent.com/cbfst/pr-passwall/main/package"
-API_URL="https://codeberg.org/api/v1/repos/cbfst/pr-passwall/contents/package"
+API_URL="https://api.github.com/repos/cbfst/pr-passwall/contents/package"
 SCRIPT_URL="https://raw.githubusercontent.com/cbfst/pr-passwall/main/autopasswall.sh"
-IRON_URL="https://codeberg.org/cbfst/pr-ironupdate/raw/branch/main/ironupdate.sh"
+IRON_URL="https://raw.githubusercontent.com/cbfst/pr-ironupdate/main/ironupdate.sh"
 CONF_LANG="/etc/passwall_mgr.lang"
 
 RED_BG='\033[41;37;1m'
@@ -39,7 +39,7 @@ load_lang_strings() {
             T_GL_SKIP="Стандартный OpenWrt — IronUpdate не требуется."
             T_REPO_CHECK="Проверка доступности репозитория и пакетов перед установкой..."
             T_REPO_FAIL="Критическая ошибка: файл компонента '%s' недоступен для загрузки!"
-            T_REPO_HINT="Проверьте подключение роутера к интернету (кабель WAN, SIM-карту, Wi-Fi), DNS или доступность серверов Codeberg."
+            T_REPO_HINT="Проверьте подключение роутера к интернету (кабель WAN, SIM-карту, Wi-Fi), DNS или доступность серверов репозитория."
             T_REPO_OK="Все необходимые компоненты проверены и доступны для загрузки"
             T_AUDIT_COMP="Установка проверенных компонентов..."
             T_UPDATING="Обновление списков пакетов репозиториев..."
@@ -122,7 +122,7 @@ load_lang_strings() {
             T_GL_SKIP="OpenWrt estándar — omitiendo IronUpdate."
             T_REPO_CHECK="Comprobando disponibilidad del repositorio y paquetes..."
             T_REPO_FAIL="Error crítico: ¡El archivo del componente '%s' no está disponible para descargar!"
-            T_REPO_HINT="Compruebe la conexión a Internet del router (cable WAN, tarjeta SIM, Wi-Fi), DNS o el repositorio de Codeberg."
+            T_REPO_HINT="Compruebe la conexión a Internet del router (cable WAN, tarjeta SIM, Wi-Fi), DNS o el repositorio."
             T_REPO_OK="Todos los componentes necesarios están disponibles para descargar"
             T_AUDIT_COMP="Instalando componentes verificados..."
             T_UPDATING="Actualizando listas de paquetes..."
@@ -205,7 +205,7 @@ load_lang_strings() {
             T_GL_SKIP="Standard OpenWrt — IronUpdate wird übersprungen."
             T_REPO_CHECK="Prüfe Erreichbarkeit von Repository und Paketen..."
             T_REPO_FAIL="Kritischer Fehler: Komponentendatei '%s' ist nicht zum Download verfügbar!"
-            T_REPO_HINT="Prüfen Sie die Internetverbindung des Routers (WAN-Kabel, SIM-Karte, WLAN), DNS oder Codeberg-Erreichbarkeit."
+            T_REPO_HINT="Prüfen Sie die Internetverbindung des Routers (WAN-Kabel, SIM-Karte, WLAN), DNS oder die Erreichbarkeit des Repositories."
             T_REPO_OK="Alle benötigten Komponenten sind zum Download verfügbar"
             T_AUDIT_COMP="Installiere geprüfte Komponenten..."
             T_UPDATING="Aktualisiere Paketlisten..."
@@ -288,7 +288,7 @@ load_lang_strings() {
             T_GL_SKIP="Standard OpenWrt environment — skipping IronUpdate."
             T_REPO_CHECK="Checking repository and package availability before setup..."
             T_REPO_FAIL="Critical error: component file '%s' is not available for download!"
-            T_REPO_HINT="Check router Internet connection (WAN cable, SIM card, Wi-Fi), DNS, or Codeberg repository availability."
+            T_REPO_HINT="Check router Internet connection (WAN cable, SIM card, Wi-Fi), DNS, or repository availability."
             T_REPO_OK="All required components are verified and available for download"
             T_AUDIT_COMP="Installing verified components..."
             T_UPDATING="Updating package lists..."
@@ -446,7 +446,7 @@ extract_version() {
     echo "$1" | grep -o '_[0-9][0-9a-zA-Z._-]*_' | head -n1 | tr -d '_'
 }
 
-# Поиск файла с кэшированием индекса API (чтобы не спамить Codeberg запросами)
+# Поиск файла с кэшированием индекса API (чтобы не спамить API GitHub запросами)
 get_latest_remote_pkg() {
     KEYWORD="$1"
     TMP_JSON="/tmp/cb_pkg.$$"

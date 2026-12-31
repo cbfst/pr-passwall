@@ -110,7 +110,7 @@ After installation, a system management tool is available:
 | Hardware | Platform | Status |
 |---|---|---|
 | GL.iNet GL-E750 (Mudi v1 / v2) | MIPS 24Kc (QCA9531) | Compatible out of the box (128 MB Flash / 128 MB RAM) |
-| GL.iNet GL-AR300M16 (Shadow) | MIPS 24Kc (QCA9531) | Requires memory expansion via [autoextroot](https://codeberg.org/cbfst/pr-tools/raw/#autoextroot) |
+| GL.iNet GL-AR300M16 (Shadow) | MIPS 24Kc (QCA9531) | Requires memory expansion via [autoextroot](https://codeberg.org/cbfst/pr-tools/#autoextroot) |
 | Other OpenWrt v22+ routers | MIPS 24Kc | Compatible if ≥ 35 MB is available on `/overlay` |
 
 > **GL-AR300M16 note:** the built-in 16 MB of NOR Flash is critically insufficient for hosting Xray and PassWall v1. Installation is only possible after expanding `/overlay` onto external storage using the `autoextroot` utility.
